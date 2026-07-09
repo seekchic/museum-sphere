@@ -349,21 +349,15 @@ import { CSS3DRenderer, CSS3DObject } from './vendor/CSS3DRenderer.js';
 import { OrbitControls } from './vendor/OrbitControls.js';
 
 // ---------- config ----------
-// Museum APIs are called directly from the browser (both send permissive CORS
-// headers, and their images load as plain <img> tags), so no proxy/server is
-// needed — this page is fully static and works on GitHub Pages / file://.
-const AIC_API = 'https://api.artic.edu/api/v1/artworks/search';
-const AIC_IMG = (id, s) => `https://www.artic.edu/iiif/2/${id}/full/${s},/0/default.jpg`;
+// The Met's API + images are CORS-friendly and load directly in the browser, so
+// no proxy/server is needed — this page is fully static (GitHub Pages / file://).
 const MET_API = 'https://collectionapi.metmuseum.org/public/collection/v1';
 const TARGET_COUNT = 90;
-const THEMES = ['landscape','portrait','still life','flowers','impressionism',
-  'japanese woodblock print','seascape','mythology','abstract','modern art',
-  'city','figure','animals','nocturne','garden','river','mountains','sculpture'];
 
 // ---------- i18n (UI chrome only; artwork data stays as the museums provide it) ----------
 const I18N = {
   en: {
-    subtitle: 'Public-domain curation · Art Institute of Chicago × The Met',
+    subtitle: 'Public-domain curation · The Metropolitan Museum of Art',
     hint: 'Drag to explore · Scroll to zoom · Click a work to view it',
     sphere: 'Sphere view', grid: 'Grid view', shuffle: 'Load new works',
     loading: 'Curating artworks…',
@@ -376,7 +370,7 @@ const I18N = {
     fallback: a => `${a.artistFull || a.artist}${a.date ? ', ' + a.date : ''}. Public-domain work from ${a.museum}.`,
   },
   ja: {
-    subtitle: 'パブリックドメイン作品のキュレーション · シカゴ美術館 × メトロポリタン美術館',
+    subtitle: 'パブリックドメイン作品のキュレーション · メトロポリタン美術館',
     hint: 'ドラッグで見回す · スクロールで拡大 · 作品をクリックで表示',
     sphere: '球体表示', grid: 'グリッド表示', shuffle: '新しい作品を読み込む',
     loading: '作品をキュレーション中…',
@@ -389,7 +383,7 @@ const I18N = {
     fallback: a => `${a.artistFull || a.artist}${a.date ? '、' + a.date : ''}。${a.museum} 所蔵のパブリックドメイン作品です。`,
   },
   ko: {
-    subtitle: '퍼블릭 도메인 작품 큐레이션 · Art Institute of Chicago × The Met',
+    subtitle: '퍼블릭 도메인 작품 큐레이션 · 메트로폴리탄 미술관',
     hint: '드래그로 둘러보기 · 스크롤로 확대 · 작품 클릭 시 감상',
     sphere: '구체 보기', grid: '격자 보기', shuffle: '새 작품 불러오기',
     loading: '작품을 큐레이션하는 중…',
@@ -489,71 +483,14 @@ function stepMorph(now) {
 }
 
 // ---------- data ----------
-function stripHtml(html) {
-  if (!html) return '';
-  const d = document.createElement('div');
-  d.innerHTML = html;
-  return (d.textContent || '').replace(/\s+/g, ' ').trim();
-}
-const pick = a => a[Math.floor(Math.random()*a.length)];
 const randi = (a,b) => a + Math.floor(Math.random()*(b-a+1));
-
 const shuffle = a => { for (let i=a.length-1;i>0;i--){const j=randi(0,i);[a[i],a[j]]=[a[j],a[i]];} return a; };
 const compose = (...parts) => parts.map(p => (p||'').trim()).filter(Boolean).join('. ');
 
-// run async `worker` over `items` with limited concurrency
-async function pool(items, worker, concurrency = 6) {
-  const out = new Array(items.length);
-  let i = 0;
-  await Promise.all(Array.from({length: Math.min(concurrency, items.length)}, async () => {
-    while (i < items.length) { const idx = i++; out[idx] = await worker(items[idx], idx); }
-  }));
-  return out;
-}
-
-// ---- Art Institute of Chicago (search returns full records) ----
-async function fetchAicTheme(theme, n) {
-  const url = `${AIC_API}?q=${encodeURIComponent(theme)}`
-    + `&query[term][is_public_domain]=true`
-    + `&fields=id,title,image_id,artist_title,artist_display,date_display,`
-    + `medium_display,place_of_origin,dimensions,classification_title,`
-    + `department_title,description,short_description`
-    + `&limit=${n}&page=${randi(1,5)}`;
-  const ctrl = new AbortController();
-  const to = setTimeout(() => ctrl.abort(), 11000);
-  try {
-    const res = await fetch(url, { signal: ctrl.signal });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    const json = await res.json();
-    return (json.data || []).filter(a => a.image_id).map(a => ({
-      source: 'aic', key: 'aic:' + a.id, theme,
-      thumb: AIC_IMG(a.image_id, 400),
-      full:  AIC_IMG(a.image_id, 843),
-      museum: 'Art Institute of Chicago',
-      title: a.title || 'Untitled',
-      artist: a.artist_title || 'Unknown artist',
-      artistFull: a.artist_display || a.artist_title || '',
-      date: a.date_display || '',
-      medium: a.medium_display || '',
-      place: a.place_of_origin || '',
-      dims: a.dimensions || '',
-      cls: a.classification_title || '',
-      dept: a.department_title || '',
-      desc: stripHtml(a.description) || stripHtml(a.short_description) || '',
-    }));
-  } finally { clearTimeout(to); }
-}
-
-async function fetchAic(want) {
-  const themes = shuffle([...THEMES]).slice(0, 6);
-  const per = Math.ceil(want / themes.length) + 3;
-  const results = await Promise.allSettled(themes.map(t => fetchAicTheme(t, per)));
-  const out = [];
-  for (const r of results) if (r.status === 'fulfilled') out.push(...r.value);
-  return out;
-}
-
 // ---- The Metropolitan Museum of Art (search -> IDs -> per-object fetch) ----
+// Met-only: its API + images are fully CORS-friendly, so this works on a static
+// host. (Art Institute of Chicago images sit behind Cloudflare and can't be loaded
+// cross-origin from a static page, so AIC was dropped.)
 const metImg = u => u || '';
 
 function mapMet(o, theme) {
@@ -582,37 +519,53 @@ function mapMet(o, theme) {
   };
 }
 
+// Met departments that are rich in public-domain works with images (measured
+// ~70–95% hit rate), chosen for visual variety. Modern Art / Photographs / most
+// Drawings & Prints are mostly in-copyright, so they're avoided.
+//  3 Ancient Near Eastern · 4 Arms & Armor · 6 Asian · 10 Egyptian
+//  11 European Paintings · 13 Greek & Roman · 14 Islamic · 17 Medieval
+const MET_DEPTS = [3, 4, 6, 10, 11, 13, 14, 17];
+
 async function fetchMet(want) {
-  const themes = shuffle([...THEMES]).slice(0, 3);
-  const out = [];
-  for (const theme of themes) {
-    if (out.length >= want) break;
-    let ids;
-    try {
-      const s = await fetch(`${MET_API}/search?q=${encodeURIComponent(theme)}&hasImages=true`).then(r => r.json());
-      ids = shuffle(s.objectIDs || []).slice(0, Math.ceil(want / themes.length) * 3 + 6);
-    } catch { continue; }
-    const objs = await pool(ids, id =>
-      fetch(`${MET_API}/objects/${id}`).then(r => r.ok ? r.json() : null).catch(() => null), 6);
-    for (const o of objs) {
-      if (out.length >= want) break;
-      if (o && o.isPublicDomain && o.primaryImageSmall) out.push(mapMet(o, theme));
-    }
+  // /objects?departmentIds=N returns ALL object IDs in a department (cheap), and
+  // for these departments most are public-domain — so a small sample fills the sphere.
+  const depts = shuffle([...MET_DEPTS]).slice(0, 6);
+  const lists = await Promise.allSettled(depts.map(d =>
+    fetch(`${MET_API}/objects?departmentIds=${d}`).then(r => r.json()).then(j => j.objectIDs || [])));
+  let cand = [];
+  for (const l of lists) {
+    if (l.status !== 'fulfilled') continue;
+    for (const id of shuffle(l.value).slice(0, 60)) cand.push(id);
   }
+  shuffle(cand);
+  cand = cand.slice(0, want * 2);            // high hit-rate → small fetch budget
+
+  const out = [];
+  let i = 0, stop = false;
+  const seen = new Set();
+  await Promise.all(Array.from({ length: 12 }, async () => {
+    while (i < cand.length && !stop) {
+      const id = cand[i++];
+      const o = await fetch(`${MET_API}/objects/${id}`)
+        .then(r => r.ok ? r.json() : null).catch(() => null);
+      if (o && o.isPublicDomain && o.primaryImageSmall && !seen.has(o.objectID)) {
+        seen.add(o.objectID);
+        out.push(mapMet(o, o.department || ''));
+        if (out.length >= want) stop = true;
+      }
+    }
+  }));
   return out;
 }
 
 async function fetchArtworks() {
-  const [aic, met] = await Promise.all([
-    fetchAic(Math.round(TARGET_COUNT * 0.55)).catch(() => []),
-    fetchMet(Math.round(TARGET_COUNT * 0.45)).catch(() => []),
-  ]);
+  const met = await fetchMet(TARGET_COUNT).catch(() => []);
   const seen = new Set(), out = [];
-  for (const item of [...aic, ...met]) {
+  for (const item of met) {
     if (!item.thumb || seen.has(item.key)) continue;
     seen.add(item.key); out.push(item);
   }
-  shuffle(out);                              // interleave both museums on the sphere
+  shuffle(out);
   return out.slice(0, TARGET_COUNT);
 }
 
