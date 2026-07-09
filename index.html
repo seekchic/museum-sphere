@@ -349,7 +349,12 @@ import { CSS3DRenderer, CSS3DObject } from './vendor/CSS3DRenderer.js';
 import { OrbitControls } from './vendor/OrbitControls.js';
 
 // ---------- config ----------
-const API_ROUTE = '/api';
+// Museum APIs are called directly from the browser (both send permissive CORS
+// headers, and their images load as plain <img> tags), so no proxy/server is
+// needed — this page is fully static and works on GitHub Pages / file://.
+const AIC_API = 'https://api.artic.edu/api/v1/artworks/search';
+const AIC_IMG = (id, s) => `https://www.artic.edu/iiif/2/${id}/full/${s},/0/default.jpg`;
+const MET_API = 'https://collectionapi.metmuseum.org/public/collection/v1';
 const TARGET_COUNT = 90;
 const THEMES = ['landscape','portrait','still life','flowers','impressionism',
   'japanese woodblock print','seascape','mythology','abstract','modern art',
@@ -362,7 +367,7 @@ const I18N = {
     hint: 'Drag to explore · Scroll to zoom · Click a work to view it',
     sphere: 'Sphere view', grid: 'Grid view', shuffle: 'Load new works',
     loading: 'Curating artworks…',
-    error: "Couldn't load artworks. Make sure it's running via server.py.",
+    error: "Couldn't load artworks. Please check your internet connection and try again.",
     empty: 'No artworks found. Please try again.',
     frontHint: 'Click for description', backHint: 'Click to go back',
     medium: 'Medium', origin: 'Origin', size: 'Dimensions', collection: 'Collection',
@@ -375,7 +380,7 @@ const I18N = {
     hint: 'ドラッグで見回す · スクロールで拡大 · 作品をクリックで表示',
     sphere: '球体表示', grid: 'グリッド表示', shuffle: '新しい作品を読み込む',
     loading: '作品をキュレーション中…',
-    error: 'を読み込めませんでした。server.py で起動しているか確認してください。',
+    error: '作品を読み込めませんでした。インターネット接続を確認して、もう一度お試しください。',
     empty: '作品が見つかりません。もう一度お試しください。',
     frontHint: 'クリックで解説を表示', backHint: 'クリックで画像に戻る',
     medium: '技法・素材', origin: '制作地', size: 'サイズ', collection: '所蔵',
@@ -388,7 +393,7 @@ const I18N = {
     hint: '드래그로 둘러보기 · 스크롤로 확대 · 작품 클릭 시 감상',
     sphere: '구체 보기', grid: '격자 보기', shuffle: '새 작품 불러오기',
     loading: '작품을 큐레이션하는 중…',
-    error: '작품을 불러오지 못했습니다. server.py로 실행했는지 확인해 주세요.',
+    error: '작품을 불러오지 못했습니다. 인터넷 연결을 확인하고 다시 시도해 주세요.',
     empty: '작품이 없습니다. 다시 시도해 주세요.',
     frontHint: '클릭하면 설명 보기', backHint: '클릭하면 이미지로 돌아가기',
     medium: '기법·재료', origin: '제작지', size: '크기', collection: '소장',
@@ -508,7 +513,7 @@ async function pool(items, worker, concurrency = 6) {
 
 // ---- Art Institute of Chicago (search returns full records) ----
 async function fetchAicTheme(theme, n) {
-  const url = `${API_ROUTE}?q=${encodeURIComponent(theme)}`
+  const url = `${AIC_API}?q=${encodeURIComponent(theme)}`
     + `&query[term][is_public_domain]=true`
     + `&fields=id,title,image_id,artist_title,artist_display,date_display,`
     + `medium_display,place_of_origin,dimensions,classification_title,`
@@ -522,8 +527,8 @@ async function fetchAicTheme(theme, n) {
     const json = await res.json();
     return (json.data || []).filter(a => a.image_id).map(a => ({
       source: 'aic', key: 'aic:' + a.id, theme,
-      thumb: `/img/${a.image_id}?s=400`,
-      full:  `/img/${a.image_id}?s=1200`,
+      thumb: AIC_IMG(a.image_id, 400),
+      full:  AIC_IMG(a.image_id, 843),
       museum: 'Art Institute of Chicago',
       title: a.title || 'Untitled',
       artist: a.artist_title || 'Unknown artist',
@@ -549,7 +554,7 @@ async function fetchAic(want) {
 }
 
 // ---- The Metropolitan Museum of Art (search -> IDs -> per-object fetch) ----
-const metImg = u => u ? `/met-img?u=${encodeURIComponent(u)}` : '';
+const metImg = u => u || '';
 
 function mapMet(o, theme) {
   const bio = o.artistDisplayBio || '';
@@ -584,11 +589,11 @@ async function fetchMet(want) {
     if (out.length >= want) break;
     let ids;
     try {
-      const s = await fetch(`/met-search?q=${encodeURIComponent(theme)}&hasImages=true`).then(r => r.json());
+      const s = await fetch(`${MET_API}/search?q=${encodeURIComponent(theme)}&hasImages=true`).then(r => r.json());
       ids = shuffle(s.objectIDs || []).slice(0, Math.ceil(want / themes.length) * 3 + 6);
     } catch { continue; }
     const objs = await pool(ids, id =>
-      fetch(`/met-object?id=${id}`).then(r => r.ok ? r.json() : null).catch(() => null), 6);
+      fetch(`${MET_API}/objects/${id}`).then(r => r.ok ? r.json() : null).catch(() => null), 6);
     for (const o of objs) {
       if (out.length >= want) break;
       if (o && o.isPublicDomain && o.primaryImageSmall) out.push(mapMet(o, theme));
