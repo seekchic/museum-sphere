@@ -1,0 +1,849 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+<title>Museum Sphere — 작품 큐레이션</title>
+<style>
+  :root { color-scheme: light; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    height: 100%; overflow: hidden;
+    background: radial-gradient(120% 120% at 50% 30%, #fbfbfc 0%, #eef0f2 60%, #e4e6ea 100%);
+    font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", "Segoe UI",
+                 "Hiragino Sans", "Noto Sans KR", sans-serif;
+    color: #1a1a1e;
+    -webkit-font-smoothing: antialiased;
+  }
+  #gallery { position: fixed; inset: 0; }
+  #gallery > div { pointer-events: auto; }
+
+  /* CSS3D card */
+  .card {
+    width: 150px; height: 150px;
+    background: #fff;
+    border: 7px solid #fff;
+    border-radius: 3px;
+    box-shadow: 0 10px 26px rgba(20,22,30,.22), 0 2px 6px rgba(20,22,30,.14);
+    cursor: pointer;
+    overflow: hidden;
+    transition: box-shadow .25s ease, transform .25s ease;
+    will-change: transform;
+    user-select: none;
+    -webkit-user-drag: none;
+  }
+  .card img {
+    width: 100%; height: 100%;
+    object-fit: cover; display: block;
+    background: #d9dbe0;
+    -webkit-user-drag: none; pointer-events: none;
+  }
+  .card.dead { background: #eceef2; border-color: #eceef2; }
+  .card:hover {
+    box-shadow: 0 18px 40px rgba(20,22,30,.30), 0 3px 10px rgba(20,22,30,.18);
+  }
+
+  /* header */
+  #brand {
+    position: fixed; left: 22px; top: 18px; z-index: 20;
+    pointer-events: none; max-width: min(58vw, 620px);
+  }
+  #brand h1 { font-size: 15px; font-weight: 650; letter-spacing: .02em; }
+  #brand p  { font-size: 11.5px; color: #7a7d86; margin-top: 3px; letter-spacing: .01em; }
+
+  /* bottom toolbar */
+  #toolbar {
+    position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%);
+    z-index: 20; display: flex; gap: 10px;
+    padding: 7px; background: rgba(255,255,255,.72);
+    backdrop-filter: blur(14px) saturate(1.4); -webkit-backdrop-filter: blur(14px) saturate(1.4);
+    border: 1px solid rgba(255,255,255,.7);
+    border-radius: 999px; box-shadow: 0 8px 30px rgba(20,22,30,.16);
+  }
+  #toolbar button {
+    width: 46px; height: 46px; border-radius: 50%; border: none;
+    background: transparent; color: #4a4d56; cursor: pointer;
+    display: grid; place-items: center; transition: background .2s, color .2s;
+  }
+  #toolbar button svg { width: 22px; height: 22px; }
+  #toolbar button:hover { background: rgba(0,0,0,.05); }
+  #toolbar button.active { background: #1a1a1e; color: #fff; }
+
+  /* status / loading */
+  #status {
+    position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%);
+    z-index: 30; text-align: center; color: #6b6e77; font-size: 13px;
+    letter-spacing: .02em; pointer-events: none;
+  }
+  #status .spin {
+    width: 26px; height: 26px; margin: 0 auto 12px;
+    border: 2.5px solid #cfd2d8; border-top-color: #1a1a1e; border-radius: 50%;
+    animation: spin .8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #status.hidden { display: none; }
+
+  /* hint */
+  #hint {
+    position: fixed; left: 50%; bottom: 88px; transform: translateX(-50%);
+    z-index: 15; font-size: 12px; color: #8b8e96; letter-spacing: .02em;
+    pointer-events: none; transition: opacity .6s ease;
+  }
+
+  /* language selector */
+  #lang {
+    position: fixed; right: 20px; top: 18px; z-index: 20;
+    display: flex; gap: 2px; padding: 4px;
+    background: rgba(255,255,255,.7);
+    backdrop-filter: blur(12px) saturate(1.4); -webkit-backdrop-filter: blur(12px) saturate(1.4);
+    border: 1px solid rgba(255,255,255,.7);
+    border-radius: 999px; box-shadow: 0 6px 20px rgba(20,22,30,.12);
+  }
+  #lang button {
+    border: none; background: transparent; cursor: pointer;
+    font: inherit; font-size: 12px; font-weight: 550; color: #6a6d76;
+    padding: 6px 12px; border-radius: 999px; transition: background .18s, color .18s;
+  }
+  #lang button:hover { background: rgba(0,0,0,.05); }
+  #lang button.active { background: #1a1a1e; color: #fff; }
+
+  /* detail — flip card */
+  #detail {
+    position: fixed; inset: 0; z-index: 50;
+    display: none; place-items: center;
+    background: rgba(18,19,24,.62);
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    opacity: 0; transition: opacity .3s ease;
+  }
+  #detail.open { display: grid; opacity: 1; }
+  .flip {
+    width: min(90vw, 560px); height: min(84vh, 760px);
+    perspective: 2200px;
+    transform: scale(.94); transition: transform .34s cubic-bezier(.2,.9,.25,1);
+  }
+  #detail.open .flip { transform: scale(1); }
+  .flip-inner {
+    position: relative; width: 100%; height: 100%;
+    transform-style: preserve-3d;
+    transition: transform .7s cubic-bezier(.4,.15,.2,1);
+  }
+  .flip.flipped .flip-inner { transform: rotateY(180deg); }
+  .face {
+    position: absolute; inset: 0;
+    -webkit-backface-visibility: hidden; backface-visibility: hidden;
+    border-radius: 16px; overflow: hidden;
+    box-shadow: 0 30px 90px rgba(0,0,0,.5);
+  }
+  .face.front {
+    background: #0e0e12; display: grid; place-items: center; cursor: pointer;
+  }
+  .face.front img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+  .flip-hint {
+    position: absolute; left: 0; right: 0; bottom: 0; padding: 34px 20px 16px;
+    text-align: center; color: #fff; font-size: 12.5px; letter-spacing: .03em;
+    background: linear-gradient(to top, rgba(0,0,0,.6), transparent);
+    pointer-events: none; display: flex; gap: 7px; align-items: center; justify-content: center;
+  }
+  .flip-hint svg { width: 15px; height: 15px; opacity: .9; }
+  .face.back {
+    background: #fff; transform: rotateY(180deg); cursor: pointer;
+  }
+  .face.back .meta { height: 100%; overflow-y: auto; padding: 40px 34px 34px; }
+  .meta .cat {
+    font-size: 11px; letter-spacing: .14em; text-transform: uppercase;
+    color: #9a9da6; margin-bottom: 12px;
+  }
+  .meta h2 { font-size: 22px; line-height: 1.28; font-weight: 640; margin-bottom: 6px; }
+  .meta .artist { font-size: 14.5px; color: #33353d; margin-bottom: 2px; }
+  .meta .date   { font-size: 13px; color: #82858e; margin-bottom: 20px; }
+  .meta .facts  { border-top: 1px solid #ececef; padding-top: 16px; margin-bottom: 18px; }
+  .meta .facts div { font-size: 12.5px; color: #5b5e67; margin-bottom: 7px; line-height: 1.5; }
+  .meta .facts b { color: #26282e; font-weight: 600; }
+  .meta .desc { font-size: 13.5px; line-height: 1.72; color: #3c3e46; }
+  .back-hint {
+    margin-top: 18px; padding-top: 14px; border-top: 1px solid #ececef;
+    font-size: 11.5px; color: #a2a5ad; display: flex; gap: 6px; align-items: center;
+  }
+  .back-hint svg { width: 14px; height: 14px; }
+  #detail .close {
+    position: fixed; top: 18px; right: 20px; z-index: 60;
+    width: 40px; height: 40px; border-radius: 50%; border: none; cursor: pointer;
+    background: rgba(255,255,255,.92); color: #333; font-size: 21px; line-height: 1;
+    box-shadow: 0 4px 16px rgba(0,0,0,.28);
+  }
+  /* favorite (heart) button on the detail card */
+  #detail .fav-btn {
+    position: fixed; top: 18px; left: 20px; z-index: 60;
+    width: 40px; height: 40px; border-radius: 50%; border: none; cursor: pointer;
+    background: rgba(255,255,255,.92); display: grid; place-items: center;
+    box-shadow: 0 4px 16px rgba(0,0,0,.28); transition: transform .15s ease;
+  }
+  #detail .fav-btn:active { transform: scale(.88); }
+  #detail .fav-btn svg { width: 20px; height: 20px; transition: fill .18s, stroke .18s; }
+  #detail .fav-btn svg { fill: none; stroke: #8a8d95; }
+  #detail .fav-btn.on svg { fill: #e0245e; stroke: #e0245e; }
+
+  /* toolbar separator + favorites count badge */
+  .tb-sep { width: 1px; background: rgba(0,0,0,.1); margin: 7px 3px; }
+  #btn-fav { position: relative; }
+  #fav-count {
+    position: absolute; top: 0; right: 0; min-width: 17px; height: 17px; padding: 0 4px;
+    border-radius: 999px; background: #e0245e; color: #fff; font-size: 10px; font-weight: 700;
+    display: none; place-items: center; box-shadow: 0 0 0 2px rgba(255,255,255,.9);
+  }
+
+  /* favorites collection overlay */
+  #favorites {
+    position: fixed; inset: 0; z-index: 48; display: none; place-items: center;
+    background: rgba(18,19,24,.62);
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    opacity: 0; transition: opacity .3s ease;
+  }
+  #favorites.open { display: grid; opacity: 1; }
+  .fav-panel {
+    position: relative; width: min(92vw, 900px); max-height: 86vh;
+    display: flex; flex-direction: column;
+    background: #fff; border-radius: 16px; overflow: hidden;
+    box-shadow: 0 30px 90px rgba(0,0,0,.45);
+    transform: scale(.96); transition: transform .32s cubic-bezier(.2,.9,.25,1);
+  }
+  #favorites.open .fav-panel { transform: scale(1); }
+  .fav-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 18px 22px; border-bottom: 1px solid #eef0f2; flex: 0 0 auto;
+  }
+  .fav-head h2 { font-size: 16px; font-weight: 650; }
+  .fav-head .count { color: #a2a5ad; font-weight: 500; font-size: 13px; margin-left: 8px; }
+  .fav-close {
+    width: 34px; height: 34px; border-radius: 50%; border: none; cursor: pointer;
+    background: #f1f2f4; color: #444; font-size: 19px; line-height: 1;
+  }
+  #fav-grid {
+    padding: 20px 22px; overflow-y: auto;
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 14px;
+  }
+  #fav-empty { padding: 64px 30px; text-align: center; color: #9a9da6; font-size: 13.5px; line-height: 1.7; }
+  .fav-item {
+    position: relative; cursor: pointer; border-radius: 11px; overflow: hidden;
+    background: #eceef2; aspect-ratio: 1 / 1;
+    box-shadow: 0 4px 12px rgba(20,22,30,.14); transition: transform .18s ease;
+  }
+  .fav-item:hover { transform: translateY(-2px); }
+  .fav-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .fav-item .cap {
+    position: absolute; left: 0; right: 0; bottom: 0; padding: 20px 9px 8px;
+    font-size: 10.5px; line-height: 1.35; color: #fff;
+    background: linear-gradient(to top, rgba(0,0,0,.78), transparent);
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .fav-item .rm {
+    position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; border-radius: 50%;
+    border: none; cursor: pointer; background: rgba(0,0,0,.55); color: #fff; font-size: 15px; line-height: 1;
+    opacity: 0; transition: opacity .15s, background .15s; display: grid; place-items: center;
+  }
+  .fav-item:hover .rm { opacity: 1; }
+  .fav-item .rm:hover { background: #e0245e; }
+</style>
+</head>
+<body>
+  <div id="gallery"></div>
+
+  <div id="brand">
+    <h1>Museum Sphere</h1>
+    <p id="subtitle"></p>
+  </div>
+
+  <div id="lang">
+    <button data-lang="en">EN</button>
+    <button data-lang="ja">日本語</button>
+    <button data-lang="ko">한국어</button>
+  </div>
+
+  <div id="hint"></div>
+
+  <div id="toolbar">
+    <button id="btn-sphere" class="active" title="구체 보기">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+        <circle cx="12" cy="12" r="9"/>
+        <ellipse cx="12" cy="12" rx="9" ry="3.6"/>
+        <path d="M12 3c-3 3-3 15 0 18M12 3c3 3 3 15 0 18"/>
+      </svg>
+    </button>
+    <button id="btn-grid" title="격자 보기">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+        <rect x="3.5" y="3.5" width="7" height="7" rx="1"/>
+        <rect x="13.5" y="3.5" width="7" height="7" rx="1"/>
+        <rect x="3.5" y="13.5" width="7" height="7" rx="1"/>
+        <rect x="13.5" y="13.5" width="7" height="7" rx="1"/>
+      </svg>
+    </button>
+    <button id="btn-shuffle">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+        <path d="M21 4v4.5h-4.5"/>
+      </svg>
+    </button>
+    <span class="tb-sep"></span>
+    <button id="btn-fav">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 20.3l-1.45-1.32C5.4 14.24 2 11.16 2 7.5 2 4.42 4.42 2 7.5 2c1.74 0 3.41.81 4.5 2.09C13.09 2.81 14.76 2 16.5 2 19.58 2 22 4.42 22 7.5c0 3.66-3.4 6.74-8.55 11.49L12 20.3z"/>
+      </svg>
+      <span id="fav-count">0</span>
+    </button>
+  </div>
+
+  <div id="status"><div class="spin"></div><div id="status-text"></div></div>
+
+  <div id="detail">
+    <button class="fav-btn" id="detail-fav" aria-label="favorite">
+      <svg viewBox="0 0 24 24" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 20.3l-1.45-1.32C5.4 14.24 2 11.16 2 7.5 2 4.42 4.42 2 7.5 2c1.74 0 3.41.81 4.5 2.09C13.09 2.81 14.76 2 16.5 2 19.58 2 22 4.42 22 7.5c0 3.66-3.4 6.74-8.55 11.49L12 20.3z"/>
+      </svg>
+    </button>
+    <button class="close" aria-label="close">×</button>
+    <div class="flip" id="flip">
+      <div class="flip-inner">
+        <div class="face front" id="flip-front">
+          <img id="detail-img" alt="" />
+          <div class="flip-hint">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 3v4h4"/></svg>
+            <span id="flip-hint-front"></span>
+          </div>
+        </div>
+        <div class="face back" id="flip-back">
+          <div class="meta">
+            <div class="cat" id="d-cat"></div>
+            <h2 id="d-title"></h2>
+            <div class="artist" id="d-artist"></div>
+            <div class="date" id="d-date"></div>
+            <div class="facts" id="d-facts"></div>
+            <div class="desc" id="d-desc"></div>
+            <div class="back-hint">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 3v4h-4"/></svg>
+              <span id="flip-hint-back"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="favorites">
+    <div class="fav-panel">
+      <div class="fav-head">
+        <h2><span id="fav-title"></span><span class="count" id="fav-head-count"></span></h2>
+        <button class="fav-close" id="fav-close" aria-label="close">×</button>
+      </div>
+      <div id="fav-empty"></div>
+      <div id="fav-grid"></div>
+    </div>
+  </div>
+
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.js" } }
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { CSS3DRenderer, CSS3DObject } from './vendor/CSS3DRenderer.js';
+import { OrbitControls } from './vendor/OrbitControls.js';
+
+// ---------- config ----------
+const API_ROUTE = '/api';
+const TARGET_COUNT = 90;
+const THEMES = ['landscape','portrait','still life','flowers','impressionism',
+  'japanese woodblock print','seascape','mythology','abstract','modern art',
+  'city','figure','animals','nocturne','garden','river','mountains','sculpture'];
+
+// ---------- i18n (UI chrome only; artwork data stays as the museums provide it) ----------
+const I18N = {
+  en: {
+    subtitle: 'Public-domain curation · Art Institute of Chicago × The Met',
+    hint: 'Drag to explore · Scroll to zoom · Click a work to view it',
+    sphere: 'Sphere view', grid: 'Grid view', shuffle: 'Load new works',
+    loading: 'Curating artworks…',
+    error: "Couldn't load artworks. Make sure it's running via server.py.",
+    empty: 'No artworks found. Please try again.',
+    frontHint: 'Click for description', backHint: 'Click to go back',
+    medium: 'Medium', origin: 'Origin', size: 'Dimensions', collection: 'Collection',
+    favorites: 'Favorites', favTitle: 'My favorites',
+    favEmpty: 'No favorites yet.\nTap the ♥ on a work to save it here.',
+    fallback: a => `${a.artistFull || a.artist}${a.date ? ', ' + a.date : ''}. Public-domain work from ${a.museum}.`,
+  },
+  ja: {
+    subtitle: 'パブリックドメイン作品のキュレーション · シカゴ美術館 × メトロポリタン美術館',
+    hint: 'ドラッグで見回す · スクロールで拡大 · 作品をクリックで表示',
+    sphere: '球体表示', grid: 'グリッド表示', shuffle: '新しい作品を読み込む',
+    loading: '作品をキュレーション中…',
+    error: 'を読み込めませんでした。server.py で起動しているか確認してください。',
+    empty: '作品が見つかりません。もう一度お試しください。',
+    frontHint: 'クリックで解説を表示', backHint: 'クリックで画像に戻る',
+    medium: '技法・素材', origin: '制作地', size: 'サイズ', collection: '所蔵',
+    favorites: 'お気に入り', favTitle: 'お気に入り',
+    favEmpty: 'お気に入りはまだありません。\n作品の♥をタップして保存できます。',
+    fallback: a => `${a.artistFull || a.artist}${a.date ? '、' + a.date : ''}。${a.museum} 所蔵のパブリックドメイン作品です。`,
+  },
+  ko: {
+    subtitle: '퍼블릭 도메인 작품 큐레이션 · Art Institute of Chicago × The Met',
+    hint: '드래그로 둘러보기 · 스크롤로 확대 · 작품 클릭 시 감상',
+    sphere: '구체 보기', grid: '격자 보기', shuffle: '새 작품 불러오기',
+    loading: '작품을 큐레이션하는 중…',
+    error: '작품을 불러오지 못했습니다. server.py로 실행했는지 확인해 주세요.',
+    empty: '작품이 없습니다. 다시 시도해 주세요.',
+    frontHint: '클릭하면 설명 보기', backHint: '클릭하면 이미지로 돌아가기',
+    medium: '기법·재료', origin: '제작지', size: '크기', collection: '소장',
+    favorites: '즐겨찾기', favTitle: '내 즐겨찾기',
+    favEmpty: '아직 즐겨찾기가 없습니다.\n작품의 ♥를 눌러 저장해 보세요.',
+    fallback: a => `${a.artistFull || a.artist}${a.date ? ', ' + a.date : ''}. ${a.museum} 소장 퍼블릭 도메인 작품입니다.`,
+  },
+};
+let lang = localStorage.getItem('lang') || ((navigator.language || 'ko').slice(0,2).match(/en|ja|ko/)?.[0] || 'ko');
+const t = k => I18N[lang][k];
+
+// ---------- scene ----------
+const gallery = document.getElementById('gallery');
+const camera = new THREE.PerspectiveCamera(42, innerWidth/innerHeight, 1, 12000);
+camera.position.set(0, 0, 3400);
+const scene = new THREE.Scene();
+
+const renderer = new CSS3DRenderer();
+renderer.setSize(innerWidth, innerHeight);
+gallery.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.rotateSpeed = 0.9;
+controls.minDistance = 500;
+controls.maxDistance = 6500;
+controls.enablePan = true;
+controls.autoRotate = true;
+controls.autoRotateSpeed = 0.55;
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+// ---------- layout state ----------
+let objects = [];                 // CSS3DObject[]
+const layouts = { sphere: [], grid: [] };  // {pos:Vector3, quat:Quaternion}[]
+let anim = null;                  // active morph
+const dummy = new THREE.Object3D();
+
+function buildLayouts(n) {
+  layouts.sphere = []; layouts.grid = [];
+  const radius = Math.max(760, n * 8.2);
+  const v = new THREE.Vector3();
+  for (let i = 0; i < n; i++) {
+    // Fibonacci sphere
+    const phi = Math.acos(-1 + (2*i)/n);
+    const theta = Math.sqrt(n*Math.PI) * phi;
+    dummy.position.setFromSphericalCoords(radius, phi, theta);
+    v.copy(dummy.position).multiplyScalar(2);
+    dummy.lookAt(v);
+    layouts.sphere.push({ pos: dummy.position.clone(), quat: dummy.quaternion.clone() });
+  }
+  // grid (wall)
+  const cols = Math.round(Math.sqrt(n) * 1.45);
+  const rows = Math.ceil(n / cols);
+  const sx = 205, sy = 205;
+  const idq = new THREE.Quaternion();
+  for (let i = 0; i < n; i++) {
+    const col = i % cols, row = Math.floor(i / cols);
+    const x = (col - (cols-1)/2) * sx;
+    const y = -(row - (rows-1)/2) * sy;
+    layouts.grid.push({ pos: new THREE.Vector3(x, y, 0), quat: idq.clone() });
+  }
+}
+
+const easeInOut = t => t < .5 ? 4*t*t*t : 1 - Math.pow(-2*t+2, 3)/2;
+
+function morphTo(name, duration = 1400) {
+  const targets = layouts[name];
+  const starts = objects.map(o => ({ pos: o.position.clone(), quat: o.quaternion.clone() }));
+  // small per-card stagger for an organic reform
+  const delays = objects.map(() => Math.random() * 0.28);
+  anim = { targets, starts, delays, t0: performance.now(), duration };
+}
+
+function stepMorph(now) {
+  if (!anim) return;
+  let done = true;
+  for (let i = 0; i < objects.length; i++) {
+    const d = anim.delays[i];
+    let k = (now - anim.t0) / anim.duration - d;
+    k = Math.max(0, Math.min(1, k / (1 - d)));
+    if (k < 1) done = false;
+    const e = easeInOut(k);
+    objects[i].position.lerpVectors(anim.starts[i].pos, anim.targets[i].pos, e);
+    objects[i].quaternion.copy(anim.starts[i].quat).slerp(anim.targets[i].quat, e);
+  }
+  if (done) anim = null;
+}
+
+// ---------- data ----------
+function stripHtml(html) {
+  if (!html) return '';
+  const d = document.createElement('div');
+  d.innerHTML = html;
+  return (d.textContent || '').replace(/\s+/g, ' ').trim();
+}
+const pick = a => a[Math.floor(Math.random()*a.length)];
+const randi = (a,b) => a + Math.floor(Math.random()*(b-a+1));
+
+const shuffle = a => { for (let i=a.length-1;i>0;i--){const j=randi(0,i);[a[i],a[j]]=[a[j],a[i]];} return a; };
+const compose = (...parts) => parts.map(p => (p||'').trim()).filter(Boolean).join('. ');
+
+// run async `worker` over `items` with limited concurrency
+async function pool(items, worker, concurrency = 6) {
+  const out = new Array(items.length);
+  let i = 0;
+  await Promise.all(Array.from({length: Math.min(concurrency, items.length)}, async () => {
+    while (i < items.length) { const idx = i++; out[idx] = await worker(items[idx], idx); }
+  }));
+  return out;
+}
+
+// ---- Art Institute of Chicago (search returns full records) ----
+async function fetchAicTheme(theme, n) {
+  const url = `${API_ROUTE}?q=${encodeURIComponent(theme)}`
+    + `&query[term][is_public_domain]=true`
+    + `&fields=id,title,image_id,artist_title,artist_display,date_display,`
+    + `medium_display,place_of_origin,dimensions,classification_title,`
+    + `department_title,description,short_description`
+    + `&limit=${n}&page=${randi(1,5)}`;
+  const ctrl = new AbortController();
+  const to = setTimeout(() => ctrl.abort(), 11000);
+  try {
+    const res = await fetch(url, { signal: ctrl.signal });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const json = await res.json();
+    return (json.data || []).filter(a => a.image_id).map(a => ({
+      source: 'aic', key: 'aic:' + a.id, theme,
+      thumb: `/img/${a.image_id}?s=400`,
+      full:  `/img/${a.image_id}?s=1200`,
+      museum: 'Art Institute of Chicago',
+      title: a.title || 'Untitled',
+      artist: a.artist_title || 'Unknown artist',
+      artistFull: a.artist_display || a.artist_title || '',
+      date: a.date_display || '',
+      medium: a.medium_display || '',
+      place: a.place_of_origin || '',
+      dims: a.dimensions || '',
+      cls: a.classification_title || '',
+      dept: a.department_title || '',
+      desc: stripHtml(a.description) || stripHtml(a.short_description) || '',
+    }));
+  } finally { clearTimeout(to); }
+}
+
+async function fetchAic(want) {
+  const themes = shuffle([...THEMES]).slice(0, 6);
+  const per = Math.ceil(want / themes.length) + 3;
+  const results = await Promise.allSettled(themes.map(t => fetchAicTheme(t, per)));
+  const out = [];
+  for (const r of results) if (r.status === 'fulfilled') out.push(...r.value);
+  return out;
+}
+
+// ---- The Metropolitan Museum of Art (search -> IDs -> per-object fetch) ----
+const metImg = u => u ? `/met-img?u=${encodeURIComponent(u)}` : '';
+
+function mapMet(o, theme) {
+  const bio = o.artistDisplayBio || '';
+  return {
+    source: 'met', key: 'met:' + o.objectID, theme,
+    // primaryImageSmall is the "web-large" render (~well sized); primaryImage is
+    // the multi-MB original — reuse web-large for the modal so it shows instantly.
+    thumb: metImg(o.primaryImageSmall || o.primaryImage),
+    full:  metImg(o.primaryImageSmall || o.primaryImage),
+    museum: 'The Metropolitan Museum of Art',
+    title: o.title || 'Untitled',
+    artist: o.artistDisplayName || o.culture || 'Unknown artist',
+    artistFull: compose(o.artistDisplayName, bio),
+    date: o.objectDate || '',
+    medium: o.medium || '',
+    place: o.country || o.culture || o.region || '',
+    dims: o.dimensions || '',
+    cls: o.classification || o.objectName || '',
+    dept: o.department || '',
+    // the Met has no long curatorial text; compose from structured fields
+    desc: compose(
+      compose(o.artistDisplayName, bio),
+      [o.culture, o.period, o.dynasty].filter(Boolean).join(', '),
+      o.creditLine),
+  };
+}
+
+async function fetchMet(want) {
+  const themes = shuffle([...THEMES]).slice(0, 3);
+  const out = [];
+  for (const theme of themes) {
+    if (out.length >= want) break;
+    let ids;
+    try {
+      const s = await fetch(`/met-search?q=${encodeURIComponent(theme)}&hasImages=true`).then(r => r.json());
+      ids = shuffle(s.objectIDs || []).slice(0, Math.ceil(want / themes.length) * 3 + 6);
+    } catch { continue; }
+    const objs = await pool(ids, id =>
+      fetch(`/met-object?id=${id}`).then(r => r.ok ? r.json() : null).catch(() => null), 6);
+    for (const o of objs) {
+      if (out.length >= want) break;
+      if (o && o.isPublicDomain && o.primaryImageSmall) out.push(mapMet(o, theme));
+    }
+  }
+  return out;
+}
+
+async function fetchArtworks() {
+  const [aic, met] = await Promise.all([
+    fetchAic(Math.round(TARGET_COUNT * 0.55)).catch(() => []),
+    fetchMet(Math.round(TARGET_COUNT * 0.45)).catch(() => []),
+  ]);
+  const seen = new Set(), out = [];
+  for (const item of [...aic, ...met]) {
+    if (!item.thumb || seen.has(item.key)) continue;
+    seen.add(item.key); out.push(item);
+  }
+  shuffle(out);                              // interleave both museums on the sphere
+  return out.slice(0, TARGET_COUNT);
+}
+
+// ---------- cards ----------
+const cardByEl = new WeakMap();
+
+function makeCards(items) {
+  objects.forEach(o => scene.remove(o));
+  objects = [];
+  for (const art of items) {
+    const el = document.createElement('div');
+    el.className = 'card';
+    const img = document.createElement('img');
+    img.decoding = 'async';
+    img.src = art.thumb;
+    img.alt = art.title;
+    img.onerror = () => { el.classList.add('dead'); img.remove(); };
+    el.appendChild(img);
+    cardByEl.set(el, art);
+
+    const obj = new CSS3DObject(el);
+    obj.position.set((Math.random()-.5)*5000, (Math.random()-.5)*5000, (Math.random()-.5)*5000);
+    scene.add(obj);
+    objects.push(obj);
+  }
+}
+
+// ---------- detail modal (flip card) ----------
+const detail = document.getElementById('detail');
+const flip = document.getElementById('flip');
+const esc = s => (s || '').replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+let currentArt = null;
+
+function renderDetail(art) {
+  document.getElementById('detail-img').src = art.full;
+  document.getElementById('detail-img').alt = art.title;
+  document.getElementById('d-cat').textContent = [art.dept, art.cls].filter(Boolean).join(' · ') || art.theme;
+  document.getElementById('d-title').textContent = art.title;
+  document.getElementById('d-artist').textContent = art.artist;
+  document.getElementById('d-date').textContent = art.date;
+  const facts = [];
+  if (art.medium) facts.push(`<div><b>${t('medium')}</b><br>${esc(art.medium)}</div>`);
+  if (art.place)  facts.push(`<div><b>${t('origin')}</b> ${esc(art.place)}</div>`);
+  if (art.dims)   facts.push(`<div><b>${t('size')}</b> ${esc(art.dims)}</div>`);
+  facts.push(`<div><b>${t('collection')}</b> ${esc(art.museum)}</div>`);
+  document.getElementById('d-facts').innerHTML = facts.join('');
+  document.getElementById('d-desc').textContent = art.desc || t('fallback')(art);
+}
+
+function openDetail(art) {
+  currentArt = art;
+  flip.classList.remove('flipped');          // always open on the image side first
+  renderDetail(art);
+  favBtn.classList.toggle('on', isFav(art));
+  detail.classList.add('open');
+}
+function closeDetail() { detail.classList.remove('open'); }
+
+// click the card faces to flip between image <-> description
+flip.addEventListener('click', () => flip.classList.toggle('flipped'));
+// click the backdrop or the close button to dismiss
+detail.addEventListener('click', e => {
+  if (e.target === detail || e.target.classList.contains('close')) closeDetail();
+});
+addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  if (detail.classList.contains('open')) closeDetail();
+  else if (favPanel.classList.contains('open')) closeFavs();
+});
+
+// ---------- favorites ----------
+const favBtn = document.getElementById('detail-fav');
+const favCountEl = document.getElementById('fav-count');
+const favPanel = document.getElementById('favorites');
+const favGrid = document.getElementById('fav-grid');
+const favEmptyEl = document.getElementById('fav-empty');
+let favorites = [];
+try { favorites = JSON.parse(localStorage.getItem('favorites') || '[]'); } catch {}
+
+const isFav = art => favorites.some(f => f.key === art.key);
+function saveFavs() { localStorage.setItem('favorites', JSON.stringify(favorites)); updateFavUI(); }
+function toggleFav(art) {
+  const i = favorites.findIndex(f => f.key === art.key);
+  if (i >= 0) favorites.splice(i, 1); else favorites.unshift(art);   // newest first
+  saveFavs();
+}
+function updateFavUI() {
+  favCountEl.textContent = favorites.length;
+  favCountEl.style.display = favorites.length ? 'grid' : 'none';
+  if (currentArt) favBtn.classList.toggle('on', isFav(currentArt));
+  if (favPanel.classList.contains('open')) renderFavs();
+}
+function renderFavs() {
+  document.getElementById('fav-title').textContent = t('favTitle');
+  document.getElementById('fav-head-count').textContent = favorites.length || '';
+  favGrid.innerHTML = '';
+  if (!favorites.length) {
+    favEmptyEl.style.display = 'block';
+    favEmptyEl.style.whiteSpace = 'pre-line';
+    favEmptyEl.textContent = t('favEmpty');
+    favGrid.style.display = 'none';
+    return;
+  }
+  favEmptyEl.style.display = 'none';
+  favGrid.style.display = 'grid';
+  for (const art of favorites) {
+    const item = document.createElement('div');
+    item.className = 'fav-item';
+    item.innerHTML = `<img src="${art.thumb}" alt="" />`
+      + `<div class="cap">${esc(art.title)}</div>`
+      + `<button class="rm" aria-label="remove">×</button>`;
+    item.addEventListener('click', e => {
+      if (e.target.classList.contains('rm')) { toggleFav(art); return; }
+      openDetail(art);
+    });
+    favGrid.appendChild(item);
+  }
+}
+function openFavs() { renderFavs(); favPanel.classList.add('open'); }
+function closeFavs() { favPanel.classList.remove('open'); }
+
+favBtn.addEventListener('click', () => { if (currentArt) toggleFav(currentArt); });
+document.getElementById('btn-fav').addEventListener('click', openFavs);
+document.getElementById('fav-close').addEventListener('click', closeFavs);
+favPanel.addEventListener('click', e => { if (e.target === favPanel) closeFavs(); });
+updateFavUI();
+
+// ---------- click vs drag detection ----------
+let down = null;
+renderer.domElement.addEventListener('pointerdown', e => {
+  down = { x: e.clientX, y: e.clientY, t: performance.now() };
+});
+renderer.domElement.addEventListener('pointerup', e => {
+  if (!down) return;
+  const moved = Math.hypot(e.clientX-down.x, e.clientY-down.y);
+  const dt = performance.now() - down.t;
+  down = null;
+  if (moved > 6 || dt > 400) return;          // was a drag, not a click
+  const el = document.elementFromPoint(e.clientX, e.clientY);
+  const card = el && el.closest('.card');
+  if (card && cardByEl.has(card)) openDetail(cardByEl.get(card));
+});
+
+// ---------- toolbar ----------
+const btnSphere = document.getElementById('btn-sphere');
+const btnGrid = document.getElementById('btn-grid');
+const btnShuffle = document.getElementById('btn-shuffle');
+let mode = 'sphere';
+
+function setMode(m) {
+  mode = m;
+  btnSphere.classList.toggle('active', m === 'sphere');
+  btnGrid.classList.toggle('active', m === 'grid');
+  controls.autoRotate = (m === 'sphere');
+  controls.target.set(0,0,0);
+  morphTo(m);
+}
+btnSphere.addEventListener('click', () => setMode('sphere'));
+btnGrid.addEventListener('click', () => setMode('grid'));
+btnShuffle.addEventListener('click', () => load());
+
+// ---------- language ----------
+const statusElRef = document.getElementById('status');
+function applyLang() {
+  document.documentElement.lang = lang;
+  document.getElementById('subtitle').textContent = t('subtitle');
+  document.getElementById('hint').textContent = t('hint');
+  btnSphere.title = t('sphere');
+  btnGrid.title = t('grid');
+  btnShuffle.title = t('shuffle');
+  document.getElementById('btn-fav').title = t('favorites');
+  document.getElementById('flip-hint-front').textContent = t('frontHint');
+  document.getElementById('flip-hint-back').textContent = t('backHint');
+  if (favPanel.classList.contains('open')) renderFavs();
+  document.querySelectorAll('#lang button').forEach(b =>
+    b.classList.toggle('active', b.dataset.lang === lang));
+  if (!statusElRef.classList.contains('hidden'))
+    document.getElementById('status-text').textContent = t('loading');
+  if (currentArt) renderDetail(currentArt);       // re-label an open card live
+}
+document.querySelectorAll('#lang button').forEach(b => {
+  b.addEventListener('click', () => {
+    lang = b.dataset.lang;
+    localStorage.setItem('lang', lang);
+    applyLang();
+  });
+});
+applyLang();
+
+// ---------- render loop ----------
+function tick(now) {
+  requestAnimationFrame(tick);
+  stepMorph(now || performance.now());
+  controls.update();
+  renderer.render(scene, camera);
+}
+requestAnimationFrame(tick);
+
+// ---------- load ----------
+const statusEl = document.getElementById('status');
+const statusText = document.getElementById('status-text');
+const hint = document.getElementById('hint');
+
+async function load() {
+  statusEl.classList.remove('hidden');
+  statusText.textContent = t('loading');
+  controls.autoRotate = false;
+  let items;
+  try {
+    items = await fetchArtworks();
+  } catch (e) {
+    statusText.textContent = t('error');
+    console.error(e); return;
+  }
+  if (!items.length) {
+    statusText.textContent = t('empty');
+    return;
+  }
+  buildLayouts(items.length);
+  makeCards(items);
+  statusEl.classList.add('hidden');
+  setMode('sphere');
+  // gentle zoom-in intro
+  camera.position.set(0,0,3400);
+  const t0 = performance.now(), from = 3400, to = 2500;
+  (function zoom(){
+    const k = Math.min(1, (performance.now()-t0)/1600);
+    camera.position.z = from + (to-from)*easeInOut(k);
+    if (k < 1) requestAnimationFrame(zoom);
+  })();
+  clearTimeout(hint._t);
+  hint.style.opacity = '1';
+  hint._t = setTimeout(() => hint.style.opacity = '0', 5000);
+}
+
+load();
+</script>
+</body>
+</html>
