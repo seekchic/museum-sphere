@@ -526,28 +526,38 @@ function mapMet(o, theme) {
 //  11 European Paintings · 13 Greek & Roman · 14 Islamic · 17 Medieval
 const MET_DEPTS = [3, 4, 6, 10, 11, 13, 14, 17];
 
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+// GET JSON with backoff retries on rate-limit (429) / server / network errors
+async function getJSON(url, tries = 2) {
+  for (let k = 0; k <= tries; k++) {
+    try {
+      const r = await fetch(url);
+      if (r.ok) return await r.json();
+      if (r.status !== 429 && r.status < 500) return null;   // hard error: give up
+    } catch { /* network hiccup — retry */ }
+    if (k < tries) await sleep(500 * (k + 1));
+  }
+  return null;
+}
+
 async function fetchMet(want) {
   // /objects?departmentIds=N returns ALL object IDs in a department (cheap), and
   // for these departments most are public-domain — so a small sample fills the sphere.
   const depts = shuffle([...MET_DEPTS]).slice(0, 6);
-  const lists = await Promise.allSettled(depts.map(d =>
-    fetch(`${MET_API}/objects?departmentIds=${d}`).then(r => r.json()).then(j => j.objectIDs || [])));
+  const lists = await Promise.all(depts.map(d =>
+    getJSON(`${MET_API}/objects?departmentIds=${d}`).then(j => (j && j.objectIDs) || [])));
   let cand = [];
-  for (const l of lists) {
-    if (l.status !== 'fulfilled') continue;
-    for (const id of shuffle(l.value).slice(0, 60)) cand.push(id);
-  }
+  for (const ids of lists) for (const id of shuffle(ids).slice(0, 60)) cand.push(id);
   shuffle(cand);
-  cand = cand.slice(0, want * 2);            // high hit-rate → small fetch budget
+  cand = cand.slice(0, want * 3);            // candidate budget (only IDs are cheap)
 
+  // moderate concurrency — gentle on the Met API so we don't self-rate-limit
   const out = [];
   let i = 0, stop = false;
   const seen = new Set();
-  await Promise.all(Array.from({ length: 12 }, async () => {
+  await Promise.all(Array.from({ length: 8 }, async () => {
     while (i < cand.length && !stop) {
-      const id = cand[i++];
-      const o = await fetch(`${MET_API}/objects/${id}`)
-        .then(r => r.ok ? r.json() : null).catch(() => null);
+      const o = await getJSON(`${MET_API}/objects/${cand[i++]}`);
       if (o && o.isPublicDomain && o.primaryImageSmall && !seen.has(o.objectID)) {
         seen.add(o.objectID);
         out.push(mapMet(o, o.department || ''));
@@ -580,9 +590,14 @@ function makeCards(items) {
     el.className = 'card';
     const img = document.createElement('img');
     img.decoding = 'async';
-    img.src = art.thumb;
     img.alt = art.title;
-    img.onerror = () => { el.classList.add('dead'); img.remove(); };
+    // retry transient image failures (Met CDN hiccups) a couple times before giving up
+    img.onerror = () => {
+      const n = (img._retry || 0) + 1; img._retry = n;
+      if (n <= 2) setTimeout(() => { img.src = ''; img.src = art.thumb; }, 700 * n);
+      else { el.classList.add('dead'); img.remove(); }
+    };
+    img.src = art.thumb;
     el.appendChild(img);
     cardByEl.set(el, art);
 
@@ -725,7 +740,7 @@ function setMode(m) {
 }
 btnSphere.addEventListener('click', () => setMode('sphere'));
 btnGrid.addEventListener('click', () => setMode('grid'));
-btnShuffle.addEventListener('click', () => load());
+btnShuffle.addEventListener('click', () => load(true));   // force a fresh fetch
 
 // ---------- language ----------
 const statusElRef = document.getElementById('status');
@@ -769,16 +784,33 @@ const statusEl = document.getElementById('status');
 const statusText = document.getElementById('status-text');
 const hint = document.getElementById('hint');
 
-async function load() {
+const POOL_KEY = 'museum_pool_v1';
+const savePool = a => { try { localStorage.setItem(POOL_KEY, JSON.stringify(a)); } catch {} };
+const loadPool = () => { try { const a = JSON.parse(localStorage.getItem(POOL_KEY) || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } };
+
+// fresh=true (shuffle button) always refetches from the Met; otherwise a cached
+// pool is reused — reloads are instant and don't re-hit the API (far more reliable).
+async function load(fresh = false) {
   statusEl.classList.remove('hidden');
   statusText.textContent = t('loading');
   controls.autoRotate = false;
-  let items;
-  try {
-    items = await fetchArtworks();
-  } catch (e) {
-    statusText.textContent = t('error');
-    console.error(e); return;
+  const cached = loadPool();
+  let items = fresh ? [] : cached;
+  if (items.length >= 30) {
+    items = items.slice(); shuffle(items);   // reuse cache, re-arranged
+  } else {
+    try {
+      items = await fetchArtworks();
+    } catch (e) {
+      items = [];
+      console.error(e);
+    }
+    if (items.length >= 30) savePool(items);            // good result → cache it
+    else if (cached.length > items.length) {            // sparse fetch → keep good cache
+      items = cached.slice(); shuffle(items);
+    } else if (!items.length) {
+      statusText.textContent = t('error'); return;
+    }
   }
   if (!items.length) {
     statusText.textContent = t('empty');
